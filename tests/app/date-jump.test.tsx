@@ -42,10 +42,26 @@ describe('go to a date', () => {
     expect(screen.getByText('Lundi 23 novembre')).toBeTruthy();
   });
 
+  it('week_view_arrival_scrolls_today_or_the_next_day_with_courses_to_top', () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    render(<Week {...props} />); // Monday 23 has no course: Tuesday 24 is the next one
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect((scroll.mock.contexts[0] as HTMLElement).dataset.date).toBe('2026-11-24');
+  });
+
+  it('week_view_arrival_on_another_week_does_not_scroll', () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    render(<Week {...props} now={new Date('2026-11-29T10:00:00Z')} />); // Sunday: the view opens on next week
+    expect(scroll).not.toHaveBeenCalled();
+  });
+
   it('week_view_switches_week_and_scrolls_the_picked_day_to_top', () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     render(<Week {...props} />);
+    scroll.mockClear(); // drop the arrival scroll to today
     pick('2026-12-08');
     expect(screen.getByText('7 – 12 décembre')).toBeTruthy();
     expect(scroll).toHaveBeenCalledTimes(1);
@@ -57,6 +73,7 @@ describe('go to a date', () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     render(<Week {...props} />);
+    scroll.mockClear(); // drop the arrival scroll to today
     pick('2026-12-11');
     expect((scroll.mock.contexts[0] as HTMLElement).dataset.date).toBe('2026-12-10');
   });
@@ -65,6 +82,7 @@ describe('go to a date', () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     render(<Week {...props} />);
+    scroll.mockClear(); // drop the arrival scroll to today
     pick('2026-12-09');
     expect((scroll.mock.contexts[0] as HTMLElement).dataset.date).toBe('2026-12-10');
     pick('2026-12-09'); // same date again still scrolls

@@ -31,6 +31,13 @@ export function Week({ promo, schedule, changes, now, retry }: {
     (days.find((el) => el.dataset.date! >= jump.date) ?? days[days.length - 1])?.scrollIntoView({ block: 'start' });
   }, [jump]);
   const t = today(now);
+  // Arriving on the tab (it remounts each visit): once the week has loaded, jump to today if this is its week.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (arrived.current || !m) return;
+    arrived.current = true;
+    if (monday === mondayOf(t)) setJump({ date: t, n: 0 });
+  }, [!!m]);
 
   return (
     <div class="view">
