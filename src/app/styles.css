@@ -155,11 +155,13 @@ a { color: var(--accent); text-decoration: none; }
   width: 44px; height: 44px; flex-shrink: 0; border: none; background: var(--surface); border-radius: 14px; display: flex; align-items: center;
   justify-content: center; color: var(--ink); box-shadow: 0 1px 2px rgba(21, 23, 28, 0.06); cursor: pointer;
 }
-.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn[aria-disabled="true"] { cursor: default; }
+.icon-btn[aria-disabled="true"] svg { opacity: 0.35; } /* not the button: its focus ring must stay visible */
 .head-actions { display: flex; gap: 8px; }
-/* Invisible native input over the button: a tap opens the system date picker. 16px avoids iOS zoom on focus. */
+/* Invisible native select over the button: a tap opens the system list. 16px avoids iOS zoom on focus.
+   overflow: Safari lets the selected text stick out of the button, and the page would scroll sideways. */
 .date-pick { position: relative; }
-.date-pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
+.date-pick select { position: absolute; inset: 0; overflow: hidden; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
 .date-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .head-title { display: flex; flex-direction: column; gap: 2px; }
 .h-big { margin: 0; font-family: var(--font-title); font-size: 34px; line-height: 1.05; font-weight: 700; letter-spacing: -0.01em; }

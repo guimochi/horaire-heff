@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { mondayOf } from '../../shared/time';
 import type { Change } from '../../shared/types';
 import type { Schedule } from '../data';
-import { defaultWeek, emptyDaysText, hasWeekAhead, keepPick, tags, today, weekModel, weekRange, weekTitle } from '../model';
+import { defaultWeek, emptyDaysText, endReason, hasWeekAhead, keepPick, tags, today, weekModel, weekRange, weekTitle } from '../model';
 import { promoLabel } from '../store';
 import { DatePick } from '../components/DatePick';
 import { Icon } from '../components/Icon';
@@ -16,7 +16,10 @@ export function Week({ promo, schedule, changes, now, retry }: {
   // `more` = following weeks shown below the picked one; picking a week not on screen starts again from that week alone.
   const [picked, setPicked] = useState<{ value: { monday: string; more: number }; on: string } | null>(null);
   const kept = keepPick(picked, now);
-  const show = (monday: string, more = 0) => setPicked({ value: { monday, more }, on: today(now) });
+  // Arrow tapped with no week on that side: the reason shows under the title until another week is shown or the day ends.
+  const [tapped, setTapped] = useState<{ value: 'prev' | 'next'; on: string } | null>(null);
+  const blocked = keepPick(tapped, now);
+  const show = (monday: string, more = 0) => { setTapped(null); setPicked({ value: { monday, more }, on: today(now) }); };
   const s = schedule.state === 'ready' && hasWeekAhead(schedule.snapshot, now) ? schedule.snapshot : null;
   // Arrows stay inside the snapshot window (current week + 3).
   const monday = s ? (kept && s.weeks.includes(kept.monday) ? kept.monday : defaultWeek(s, now)) : null;
@@ -25,17 +28,19 @@ export function Week({ promo, schedule, changes, now, retry }: {
   const next = s && i >= 0 && i < s.weeks.length - 1 ? s.weeks[i + 1] : null;
   const shown = s && monday ? s.weeks.slice(i, i + 1 + (kept?.monday === monday ? kept.more : 0)) : [];
   const addWeek = s && monday && i + shown.length < s.weeks.length ? () => show(monday, shown.length) : null;
+  const end = schedule.state === 'ready' && s ? endReason(s, schedule.lastSuccess) : '';
   // Start of a one-finger touch made with the page already at the bottom: only a second swipe adds a week, not the one that got there.
   const pull = useRef<{ x: number; y: number } | null>(null);
-  // A picked date scrolls its day (or the next day with courses) to the top; `n` re-fires on the same date.
+  // A picked date scrolls its day (or the next day with courses) to the top, again when the same date is picked twice.
   // No later day with courses: the last one, so the page stays filled (the browser stops at the bottom).
   // Layout effects: the scroll lands before the first paint, not during the slide-in.
-  const [jump, setJump] = useState<{ date: string; n: number } | null>(null);
+  const [jump, setJump] = useState<{ value: string; on: string } | null>(null);
+  const jumped = keepPick(jump, now);
   const main = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (!jump) return;
     const days = [...(main.current?.querySelectorAll<HTMLElement>('.week-day') ?? [])];
-    (days.find((el) => el.dataset.date! >= jump.date) ?? days[days.length - 1])?.scrollIntoView({ block: 'start' });
+    (days.find((el) => el.dataset.date! >= jump.value) ?? days[days.length - 1])?.scrollIntoView({ block: 'start' });
   }, [jump]);
   const t = today(now);
   // Arriving on the tab (it remounts each visit): once the week has loaded, jump to today if this is its week.
@@ -43,7 +48,7 @@ export function Week({ promo, schedule, changes, now, retry }: {
   useLayoutEffect(() => {
     if (arrived.current || !monday) return;
     arrived.current = true;
-    if (monday === mondayOf(t)) setJump({ date: t, n: 0 });
+    if (monday === mondayOf(t)) setJump({ value: t, on: t });
   }, [!!monday]);
   // Added with the button: focus moves to the new week's title, as the week lands before the button and the last one removes it.
   const byButton = useRef(false);
@@ -67,19 +72,21 @@ export function Week({ promo, schedule, changes, now, retry }: {
       <header class="view-head week-head">
         <div class="head-row">
           <span class="promo-pill">{promoLabel(promo)}</span>
-          {s && monday && <DatePick weeks={s.weeks} value={jump && shown.includes(mondayOf(jump.date)) ? jump.date : mondayOf(t) === monday ? t : monday}
-            onPick={(d) => { if (!shown.includes(mondayOf(d))) show(mondayOf(d)); else show(monday, shown.length - 1); setJump({ date: d, n: (jump?.n ?? 0) + 1 }); }} />}
+          {s && monday && <DatePick weeks={s.weeks} today={t} value={jumped && shown.includes(mondayOf(jumped)) ? jumped : mondayOf(t) === monday ? t : monday}
+            onPick={(d) => { if (!shown.includes(mondayOf(d))) show(mondayOf(d)); else show(monday, shown.length - 1); setJump({ value: d, on: t }); }} />}
         </div>
         {monday && (
           <div class="week-nav">
-            <button type="button" class="icon-btn" aria-label="Semaine précédente" disabled={!prev} onClick={() => prev && show(prev)}>
+            <button type="button" class="icon-btn" aria-label="Semaine précédente" aria-disabled={!prev} onClick={() => (prev ? show(prev) : setTapped({ value: 'prev', on: t }))}>
               <Icon name="prev" size={20} width={2} />
             </button>
             <div class="week-title">
               <h1>{weekTitle(monday, now)}</h1>
               <p>{weekRange(monday)}</p>
+              <p role="status">{blocked === 'prev' && !prev ? (monday > mondayOf(t) ? "L'école n'a rien publié avant cette semaine." : "L'app n'affiche pas les semaines passées.")
+                : blocked === 'next' && !next ? end : ''}</p>
             </div>
-            <button type="button" class="icon-btn" aria-label="Semaine suivante" disabled={!next} onClick={() => next && show(next)}>
+            <button type="button" class="icon-btn" aria-label="Semaine suivante" aria-disabled={!next} onClick={() => (next ? show(next) : setTapped({ value: 'next', on: t }))}>
               <Icon name="next" size={20} width={2} />
             </button>
           </div>
@@ -134,6 +141,7 @@ export function Week({ promo, schedule, changes, now, retry }: {
               );
             })}
             {addWeek && <button type="button" class="btn-link" onClick={() => { byButton.current = true; addWeek(); }}>Afficher la semaine suivante</button>}
+            {!addWeek && <p class="empty-days">{end}</p>}
             <Updated s={schedule.snapshot} lastSuccess={schedule.lastSuccess} now={now} />
           </>
         )}

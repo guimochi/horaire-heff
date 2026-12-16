@@ -22,24 +22,26 @@ describe('go to a date', () => {
   it('day_view_jumps_to_the_picked_day', () => {
     render(<Day {...props} />);
     pick('2026-12-08');
-    expect(screen.getByText('Mardi 8 décembre')).toBeTruthy();
+    expect(screen.getByText('Mardi 8 décembre', { selector: 'p' })).toBeTruthy();
     expect(screen.getByText('Histoire')).toBeTruthy();
   });
 
-  it('picker_is_bounded_by_published_weeks', () => {
-    render(<Day {...props} />);
-    const input = screen.getByLabelText('Aller à une date') as HTMLInputElement;
-    expect(input.min).toBe('2026-11-23');
-    expect(input.max).toBe('2026-12-20');
+  it('picker_offers_only_the_days_of_published_weeks', () => {
+    render(<Day {...props} schedule={{ ...ready, snapshot: { ...snap, weeks: ['2026-11-23', '2026-12-07'] } }} />);
+    const select = screen.getByLabelText('Aller à une date') as HTMLSelectElement;
+    expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['23 – 28 novembre', '7 – 12 décembre']);
+    expect([...select.options].map((o) => o.value)).toEqual([
+      '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28',
+      '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12']);
+    expect(select.selectedOptions[0].textContent).toBe('Lundi 23 novembre');
   });
 
-  it('unpublished_or_cleared_date_changes_nothing', () => {
-    render(<Day {...props} />);
-    pick('2027-01-12');
-    expect((screen.getByLabelText('Aller à une date') as HTMLInputElement).value).toBe('2026-11-23'); // field resynced
-    pick('');
-    expect((screen.getByLabelText('Aller à une date') as HTMLInputElement).value).toBe('2026-11-23');
-    expect(screen.getByText('Lundi 23 novembre')).toBeTruthy();
+  it('picker_offers_sunday_only_when_it_is_today', () => {
+    render(<Day {...props} now={new Date('2026-11-29T10:00:00Z')} />);
+    const select = screen.getByLabelText('Aller à une date') as HTMLSelectElement;
+    expect(select.value).toBe('2026-11-29');
+    pick('2026-11-30');
+    expect([...select.options].map((o) => o.value).filter((d) => new Date(d).getUTCDay() === 0)).toEqual(['2026-11-29']); // way back to today
   });
 
   it('week_view_arrival_scrolls_today_or_the_next_day_with_courses_to_top', () => {
@@ -66,7 +68,7 @@ describe('go to a date', () => {
     expect(screen.getByText('7 – 12 décembre')).toBeTruthy();
     expect(scroll).toHaveBeenCalledTimes(1);
     expect((scroll.mock.contexts[0] as HTMLElement).dataset.date).toBe('2026-12-08');
-    expect((screen.getByLabelText('Aller à une date') as HTMLInputElement).value).toBe('2026-12-08'); // reopens on the picked day
+    expect((screen.getByLabelText('Aller à une date') as HTMLSelectElement).value).toBe('2026-12-08'); // reopens on the picked day
   });
 
   it('week_view_no_later_day_with_courses_fills_the_page_with_the_last_day', () => {
@@ -85,8 +87,27 @@ describe('go to a date', () => {
     scroll.mockClear(); // drop the arrival scroll to today
     pick('2026-12-09');
     expect((scroll.mock.contexts[0] as HTMLElement).dataset.date).toBe('2026-12-10');
-    pick('2026-12-09'); // same date again still scrolls
+    // Same date again still scrolls: the touch clears the selection, else the browser sends no event for an unchanged value.
+    const select = screen.getByLabelText('Aller à une date') as HTMLSelectElement;
+    fireEvent.pointerDown(select);
+    expect(select.selectedIndex).toBe(-1);
+    pick('2026-12-09');
     expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
+  it('closing_the_picker_without_a_choice_puts_the_shown_day_back', () => {
+    render(<Day {...props} />);
+    const select = screen.getByLabelText('Aller à une date') as HTMLSelectElement;
+    fireEvent.pointerDown(select);
+    fireEvent.blur(select);
+    expect(select.value).toBe('2026-11-23');
+  });
+
+  it('week_view_resumed_the_next_day_selects_today', () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const { rerender } = render(<Week {...props} />);
+    rerender(<Week {...props} now={new Date('2026-11-24T08:40:00Z')} />);
+    expect((screen.getByLabelText('Aller à une date') as HTMLSelectElement).value).toBe('2026-11-24');
   });
 });
 
@@ -132,7 +153,7 @@ describe('week view: swipe up at the bottom shows the next week below', () => {
     pick('2026-12-08');
     expect(weeks()).toEqual(['Cette semaine', 'Semaine prochaine', 'Dans 2 semaines']);
     expect((vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1) as HTMLElement).dataset.date).toBe('2026-12-08');
-    expect((screen.getByLabelText('Aller à une date') as HTMLInputElement).value).toBe('2026-12-08');
+    expect((screen.getByLabelText('Aller à une date') as HTMLSelectElement).value).toBe('2026-12-08');
     pick('2026-12-14'); // not shown: starts again from that week
     expect(weeks()).toEqual(['Dans 3 semaines']);
   });
@@ -146,5 +167,69 @@ describe('week view: swipe up at the bottom shows the next week below', () => {
     expect(weeks()).toEqual(['Semaine prochaine']);
     fireEvent.click(screen.getByLabelText('Semaine précédente'));
     expect(weeks()).toEqual(['Cette semaine']);
+  });
+});
+
+describe('week view: why there is nothing further', () => {
+  beforeEach(() => { Element.prototype.scrollIntoView = vi.fn(); }); // missing in jsdom
+  const UNPUBLISHED = "L'école n'a pas encore publié les semaines suivantes.";
+  const WINDOW = "L'horaire s'affiche jusqu'à 3 semaines à l'avance.";
+  const PAST = "L'app n'affiche pas les semaines passées.";
+  const withWeeks = (weeks: string[]): Schedule => ({ ...ready, snapshot: { ...snap, weeks } });
+  const status = () => screen.getByRole('status').textContent;
+  const arrow = (name: string) => screen.getByRole('button', { name });
+
+  it('a_blocked_arrow_says_why', () => {
+    render(<Week {...props} schedule={withWeeks(['2026-11-23'])} />);
+    expect(status()).toBe('');
+    fireEvent.click(arrow('Semaine suivante'));
+    expect(status()).toBe(UNPUBLISHED);
+    fireEvent.click(arrow('Semaine précédente'));
+    expect(status()).toBe(PAST);
+  });
+
+  it('the_reason_goes_away_when_the_week_changes', () => {
+    render(<Week {...props} />);
+    fireEvent.click(arrow('Semaine précédente'));
+    expect(status()).toBe(PAST);
+    fireEvent.click(arrow('Semaine suivante'));
+    expect(status()).toBe('');
+  });
+
+  it('the_reason_goes_away_when_the_next_week_gets_published', () => {
+    const { rerender } = render(<Week {...props} schedule={withWeeks(['2026-11-23'])} />);
+    fireEvent.click(arrow('Semaine suivante'));
+    rerender(<Week {...props} />);
+    expect(status()).toBe('');
+  });
+
+  it('the_page_ends_with_the_reason_only_after_the_last_week', () => {
+    const { rerender } = render(<Week {...props} />);
+    expect(screen.queryByText(WINDOW)).toBeNull();
+    pick('2026-12-14');
+    expect(screen.getByText(WINDOW)).toBeTruthy(); // the app's own limit, not the school's
+    rerender(<Week {...props} schedule={withWeeks(['2026-11-23'])} />);
+    expect(screen.getByText(UNPUBLISHED)).toBeTruthy();
+  });
+
+  it('before_a_first_week_still_to_come_nothing_is_published', () => {
+    render(<Week {...props} schedule={withWeeks(['2026-12-07', '2026-12-14'])} />);
+    fireEvent.click(arrow('Semaine précédente'));
+    expect(status()).toBe("L'école n'a rien publié avant cette semaine.");
+  });
+
+  it('old_data_is_not_blamed_on_the_school', () => {
+    render(<Week {...props} now={new Date('2026-11-30T04:00:00Z')} />); // next Monday, before the first sync
+    pick('2026-12-14');
+    expect(screen.queryByText(UNPUBLISHED)).toBeNull();
+    expect(screen.getByText(WINDOW)).toBeTruthy();
+  });
+
+  it('the_reason_goes_away_the_next_day', () => {
+    const { rerender } = render(<Week {...props} />);
+    fireEvent.click(arrow('Semaine précédente'));
+    expect(status()).toBe(PAST);
+    rerender(<Week {...props} now={new Date('2026-11-24T08:40:00Z')} />);
+    expect(status()).toBe('');
   });
 });
