@@ -1,20 +1,22 @@
-import { addDays, mondayOf } from '../../shared/time';
+import { addDays } from '../../shared/time';
+import { longDate, weekRange } from '../model';
 import { Icon } from './Icon';
 
-/** Calendar button over an invisible native date input: the iPhone opens its own picker. Only published weeks are pickable. */
-export function DatePick({ weeks, value, onPick }: { weeks: string[]; value: string; onPick: (date: string) => void }) {
-  const sorted = [...weeks].sort();
+/** Calendar button over an invisible native list of the viewable days (Monday–Saturday of each published week, and today if it is a Sunday).
+ * Not a date input: the iPhone's calendar ignores min/max and lets every day be tapped. */
+export function DatePick({ weeks, value, today, onPick }: { weeks: string[]; value: string; today: string; onPick: (date: string) => void }) {
   return (
     <span class="icon-btn date-pick">
       <Icon name="day" size={21} width={1.8} />
-      <input type="date" aria-label="Aller à une date" value={value} min={sorted[0]} max={addDays(sorted[sorted.length - 1], 6)}
-        onInput={(e) => {
-          const v = e.currentTarget.value;
-          // A refused date (unpublished, or iOS « Réinitialiser ») puts the shown date back, so the picker reopens on it.
-          if (v && weeks.includes(mondayOf(v))) onPick(v); else e.currentTarget.value = value;
-        }}
-        // Desktop browsers only focus a date field on click; touch devices open their picker on their own.
-        onClick={(e) => { if (window.matchMedia?.('(pointer: fine)').matches) try { e.currentTarget.showPicker(); } catch { /* already open */ } }} />
+      <select aria-label="Aller à une date" value={value} onInput={(e) => onPick(e.currentTarget.value)}
+        // Nothing selected while it opens: browsers send no event for the option already selected. Closed without a choice: put back.
+        onPointerDown={(e) => { e.currentTarget.selectedIndex = -1; }} onBlur={(e) => { e.currentTarget.value = value; }}>
+        {weeks.map((w) => (
+          <optgroup key={w} label={weekRange(w)}>
+            {[0, 1, 2, 3, 4, 5, 6].map((i) => addDays(w, i)).filter((d, i) => i < 6 || d === today).map((d) => <option key={d} value={d}>{longDate(d)}</option>)}
+          </optgroup>
+        ))}
+      </select>
     </span>
   );
 }

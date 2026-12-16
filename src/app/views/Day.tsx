@@ -25,7 +25,7 @@ export function Day({ promo, schedule, changes, now, retry }: {
         <div class="head-row">
           <span class="promo-pill">{promoLabel(promo)}</span>
           <div class="head-actions">
-            {s && m && <DatePick weeks={s.weeks} value={date} onPick={(d) => setPicked({ value: d, on: today(now) })} />}
+            {s && m && <DatePick weeks={s.weeks} value={date} today={today(now)} onPick={(d) => setPicked({ value: d, on: today(now) })} />}
             <a class="icon-btn" href="#/reglages" aria-label="Réglages"><Icon name="settings" size={22} width={1.8} /></a>
           </div>
         </div>
