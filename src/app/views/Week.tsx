@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { mondayOf } from '../../shared/time';
 import type { Change } from '../../shared/types';
 import type { Schedule } from '../data';
@@ -23,9 +23,10 @@ export function Week({ promo, schedule, changes, now, retry }: {
   const m = s && monday ? weekModel(s, changes ?? [], monday, now) : null;
   // A picked date scrolls its day (or the next day with courses) to the top; `n` re-fires on the same date.
   // No later day with courses: the last one, so the page stays filled (the browser stops at the bottom).
+  // Layout effects: the scroll lands before the first paint, not during the slide-in.
   const [jump, setJump] = useState<{ date: string; n: number } | null>(null);
   const main = useRef<HTMLElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!jump) return;
     const days = [...(main.current?.querySelectorAll<HTMLElement>('.week-day') ?? [])];
     (days.find((el) => el.dataset.date! >= jump.date) ?? days[days.length - 1])?.scrollIntoView({ block: 'start' });
@@ -33,7 +34,7 @@ export function Week({ promo, schedule, changes, now, retry }: {
   const t = today(now);
   // Arriving on the tab (it remounts each visit): once the week has loaded, jump to today if this is its week.
   const arrived = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (arrived.current || !m) return;
     arrived.current = true;
     if (monday === mondayOf(t)) setJump({ date: t, n: 0 });
