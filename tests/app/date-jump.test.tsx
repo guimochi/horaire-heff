@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import type { Course, Snapshot } from '../../src/shared/types';
 import type { Schedule } from '../../src/app/data';
@@ -87,5 +87,64 @@ describe('go to a date', () => {
     expect((scroll.mock.contexts[0] as HTMLElement).dataset.date).toBe('2026-12-10');
     pick('2026-12-09'); // same date again still scrolls
     expect(scroll).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('week view: swipe up at the bottom shows the next week below', () => {
+  beforeEach(() => { Element.prototype.scrollIntoView = vi.fn(); }); // missing in jsdom
+  const size = (el: Element, scrollTop: number) => Object.entries({ scrollHeight: 1000, clientHeight: 600, scrollTop })
+    .forEach(([k, value]) => Object.defineProperty(el, k, { value, configurable: true, writable: true }));
+  const swipe = (dx: number, dy: number, scrollTop = 400) => {
+    const el = document.querySelector('.view')!;
+    size(el, scrollTop);
+    fireEvent.touchStart(el, { touches: [{ clientX: 200, clientY: 500 }] });
+    fireEvent.touchEnd(el, { changedTouches: [{ clientX: 200 + dx, clientY: 500 + dy }] });
+  };
+  const dates = () => [...document.querySelectorAll<HTMLElement>('.week-day')].map((el) => el.dataset.date);
+  const weeks = () => screen.getAllByRole('heading').map((h) => h.textContent).filter((t) => /semaine/i.test(t!));
+
+  it('appends_one_week_per_swipe_until_the_last_published_one', () => {
+    render(<Week {...props} />);
+    swipe(0, -80);
+    expect(weeks()).toEqual(['Cette semaine', 'Semaine prochaine']);
+    swipe(0, -80);
+    expect(weeks()).toEqual(['Cette semaine', 'Semaine prochaine', 'Dans 2 semaines']);
+    expect(dates()).toEqual(['2026-11-24', '2026-12-08', '2026-12-10']);
+    swipe(0, -80);
+    expect(screen.queryByRole('button', { name: 'Afficher la semaine suivante' })).toBeNull();
+    swipe(0, -80); // nothing left to add
+    expect(weeks()).toHaveLength(4);
+  });
+
+  it('ignores_swipes_that_start_above_the_bottom_go_down_sideways_or_are_short', () => {
+    render(<Week {...props} />);
+    swipe(0, -80, 300); // this one only reaches the bottom
+    swipe(0, 80);
+    swipe(-100, -80);
+    swipe(0, -30);
+    expect(weeks()).toEqual(['Cette semaine']);
+  });
+
+  it('picking_a_date_of_a_shown_week_keeps_the_added_weeks', () => {
+    render(<Week {...props} />);
+    swipe(0, -80);
+    swipe(0, -80);
+    pick('2026-12-08');
+    expect(weeks()).toEqual(['Cette semaine', 'Semaine prochaine', 'Dans 2 semaines']);
+    expect((vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1) as HTMLElement).dataset.date).toBe('2026-12-08');
+    expect((screen.getByLabelText('Aller à une date') as HTMLInputElement).value).toBe('2026-12-08');
+    pick('2026-12-14'); // not shown: starts again from that week
+    expect(weeks()).toEqual(['Dans 3 semaines']);
+  });
+
+  it('the_hint_is_a_button_and_the_arrows_go_back_to_a_single_week', () => {
+    render(<Week {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Afficher la semaine suivante' }));
+    expect(weeks()).toEqual(['Cette semaine', 'Semaine prochaine']);
+    expect(document.activeElement?.textContent).toBe('Semaine prochaine'); // focus follows the added week
+    fireEvent.click(screen.getByLabelText('Semaine suivante'));
+    expect(weeks()).toEqual(['Semaine prochaine']);
+    fireEvent.click(screen.getByLabelText('Semaine précédente'));
+    expect(weeks()).toEqual(['Cette semaine']);
   });
 });

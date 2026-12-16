@@ -245,12 +245,13 @@ a { color: var(--accent); text-decoration: none; }
 .week-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .week-nav .icon-btn { box-shadow: none; }
 .week-title { display: flex; flex-direction: column; align-items: center; gap: 1px; text-align: center; }
-.week-title h1 { margin: 0; font-family: var(--font-title); font-size: 24px; line-height: 1.1; font-weight: 700; }
+.week-main .week-title { margin-top: 18px; }
+.week-title h1, .week-title h2 { margin: 0; font-family: var(--font-title); font-size: 24px; line-height: 1.1; font-weight: 700; }
 .week-title p { margin: 0; font-size: 14px; color: var(--muted); }
 .week-main { gap: 10px; padding-top: 14px; padding-bottom: 12px; }
 .week-day { display: flex; flex-direction: column; gap: 6px; scroll-margin-top: calc(env(safe-area-inset-top) + 12px); }
-.week-day h2 { margin: 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.week-day h2.is-today { color: var(--accent); }
+.week-day h2, .week-day h3 { margin: 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.week-day .is-today { color: var(--accent); }
 .week-rows { background: var(--surface); border-radius: 18px; display: flex; flex-direction: column; }
 .week-row { display: flex; gap: 12px; padding: 9px 14px; align-items: center; min-height: 44px; }
 .week-row + .week-row { border-top: 1px solid var(--row-line); }

@@ -168,7 +168,7 @@ export function weekRange(monday: string): string {
 
 /** « Vendredi 27 et samedi 28 · pas de cours » */
 export function emptyDaysText(dates: string[]): string {
-  if (dates.length === 6) return 'Pas de cours cette semaine';
+  if (dates.length === 6) return 'Pas de cours';
   const names = dates.map((d) => `${weekday(d)} ${ymd(d).day}`);
   const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}`;
   return `${cap(list)} · pas de cours`;
