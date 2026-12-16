@@ -152,12 +152,6 @@ export function defaultWeek(s: Snapshot, now: Date): string {
   return s.weeks.includes(want) ? want : s.weeks.find((w) => w > want) ?? s.weeks[s.weeks.length - 1];
 }
 
-/** Why no week follows the last one: the sync reads the current week + 3 (src/sync/main.ts), else the school stops there.
- * Counted from the last read, not from now: data not refreshed yet must not read as "not published". */
-export const endReason = (s: Snapshot, lastSuccess: string | null) =>
-  s.weeks[s.weeks.length - 1] >= addDays(mondayOf(today(new Date(lastSuccess ?? s.fetchedAt))), 21)
-  ? "L'horaire s'affiche jusqu'à 3 semaines à l'avance." : "L'école n'a pas encore publié les semaines suivantes.";
-
 export function weekTitle(monday: string, now: Date): string {
   const n = Math.round((time(monday) - time(mondayOf(today(now)))) / (7 * 864e5));
   if (n === 0) return 'Cette semaine';

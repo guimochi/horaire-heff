@@ -26,7 +26,14 @@ export async function runOnce(deps: { now: Date; deadline?: Date; api: ApiClient
   if (!isInRunWindow(now)) return out;
   const nowIso = now.toISOString();
   const { date, hour } = brusselsParts(now);
+  const monday = mondayOf(date);
   const reads: Record<string, string> = {};
+  const farDue: { promo: string; prev: Snapshot | null }[] = [];
+  const logFailure = (promo: string, e: unknown) => {
+    // The logs are public: the name is cut from the message too (Playwright locators and API paths carry it).
+    const msg = String((e as Error)?.message).split(promo).join('<promo>').split(encodeURIComponent(promo)).join('<promo>');
+    console.error(`sync: promo failed: ${msg}`);
+  };
 
   try {
     let promos = await api.getPromos();
@@ -79,7 +86,6 @@ export async function runOnce(deps: { now: Date; deadline?: Date; api: ApiClient
     out.skipped.push(...subbed.slice(MAX_SUBSCRIBED), ...watchedOnly.slice(MAX_WATCHED_ONLY));
     if (out.skipped.length) console.log(`sync: skipped ${out.skipped.length} (over cap)`);
     out.promos = active.length;
-    const monday = mondayOf(date);
     const weeks = [0, 7, 14, 21].map((n) => addDays(monday, n));
 
     let late = 0;
@@ -92,7 +98,8 @@ export async function runOnce(deps: { now: Date; deadline?: Date; api: ApiClient
       try {
         const read = await deps.scrape(promo, weeks);
         const next: Snapshot = { promo, fetchedAt: nowIso, weeks: read.weeks, courses: read.courses };
-        const { snapshot: prev, pending } = await api.getState(promo);
+        const { snapshot: prev, pending, far } = await api.getState(promo);
+        if (hour === 6 || !far) farDue.push({ promo, prev: far ?? null });
         // Every week disabled or absent (holidays, year end): nothing to compare, keep what users see.
         if (read.weeks.length === 0 && prev) { reads[promo] = nowIso; continue; }
         const newPending = !pending || canon(pending) !== canon(next);
@@ -137,9 +144,7 @@ export async function runOnce(deps: { now: Date; deadline?: Date; api: ApiClient
         }
       } catch (e) {
         out.failed.push(promo);
-        // The logs are public: the name is cut from the message too (Playwright locators and API paths carry it).
-        const msg = String((e as Error)?.message).split(promo).join('<promo>').split(encodeURIComponent(promo)).join('<promo>');
-        console.error(`sync: promo failed: ${msg}`);
+        logFailure(promo, e);
       }
     }
     if (late) console.log(`sync: skipped ${late} (run time budget)`);
@@ -148,6 +153,24 @@ export async function runOnce(deps: { now: Date; deadline?: Date; api: ApiClient
     // shortcut: one batched KV key (meta:reads) = 1 write/run; grows with promo count, fine for a few dozen promos.
     if (Object.keys(reads).length) {
       try { await api.putReads(reads); } catch (e) { console.error(`sync: putReads: ${(e as Error).message}`); }
+    }
+  }
+
+  // Weeks further ahead, once every push is out and the reads are recorded: stored apart and never compared for changes,
+  // so never notified. Up to a year; closed weeks cost nothing. The 4th near week is read too: new on Monday, it would
+  // be in neither copy if the near read is held.
+  // shortcut: past the time budget the last promos keep yesterday's far weeks; rotate the order if many promos get used.
+  const farWeeks = Array.from({ length: 49 }, (_, i) => addDays(monday, 21 + 7 * i));
+  for (const { promo, prev } of farDue) {
+    if (deps.deadline && Date.now() > deps.deadline.getTime()) break;
+    try {
+      const next: Snapshot = { promo, fetchedAt: nowIso, ...await deps.scrape(promo, farWeeks) };
+      const allClosed = next.weeks.length === 0 && !!prev?.weeks.some((w) => w >= farWeeks[0]);
+      if (allClosed || isTotalWipe(prev, next)) throw new Error('far weeks read empty, previous ones kept');
+      if (!prev || canon(prev) !== canon(next)) await api.putState(promo, { far: next });
+    } catch (e) {
+      if (hour === 6) out.failed.push(promo); // a promo without far weeks retries every run: alert in the morning only
+      logFailure(promo, e);
     }
   }
   return out;
