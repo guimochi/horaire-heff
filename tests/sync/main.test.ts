@@ -18,7 +18,7 @@ const KEYS = { p256dh: 'B' + 'A'.repeat(86), auth: 'A'.repeat(22) };
 const sub = (hash: string, promo: string, at = '2026-11-01T00:00:00.000Z') =>
   ({ hash, promo, at, subscription: { endpoint: `https://web.push.apple.com/${hash}`, keys: KEYS } as PushSub });
 
-type State = { snapshot: Snapshot | null; pending: Snapshot | null };
+type State = { snapshot: Snapshot | null; pending: Snapshot | null; far?: Snapshot | null };
 function fakeApi(init: { promos?: string[]; subs?: ReturnType<typeof sub>[]; state?: Record<string, State>; watched?: string[]; promosPending?: string[]; watchedThrows?: boolean; putReadsThrows?: boolean; subsThrows?: boolean } = {}) {
   let promos = init.promos ?? ['A', 'B'];
   let promosPending = init.promosPending ?? null;
@@ -33,12 +33,14 @@ function fakeApi(init: { promos?: string[]; subs?: ReturnType<typeof sub>[]; sta
     getState: async (p) => {
       calls.push(['getState', p]);
       if (!promos.includes(p)) throw new Error('API GET state 404');
-      return state.get(p) ?? { snapshot: null, pending: null };
+      // Far weeks already read unless the test says otherwise: one scrape per promo.
+      return { snapshot: null, pending: null, far: snap(p, [], undefined, []), ...state.get(p) };
     },
     putState: async (p, body) => {
       calls.push(['putState', p, body]);
       const s = { ...(state.get(p) ?? { snapshot: null, pending: null }) };
       if (body.snapshot) s.snapshot = body.snapshot;
+      if (body.far) s.far = body.far;
       if ('pending' in body) s.pending = body.pending ?? null;
       state.set(p, s);
     },
@@ -358,7 +360,7 @@ describe('runOnce', () => {
     const d = deps(f.api, { A: { courses: six(), weeks: W } }, MORNING, { list: async () => { throw new Error('timeout'); } });
     const res = await runOnce(d);
     expect(res.failed).toStrictEqual(['promo-list']);
-    expect(f.named('putState')).toHaveLength(1);
+    expect(f.named('putState').filter((x) => 'snapshot' in (x[2] as object))).toHaveLength(1);
   });
 
   it('subscribed_promo_missing_from_list_is_skipped_not_failed', async () => {
@@ -531,5 +533,103 @@ describe('runOnce', () => {
   it('browser_env_carries_no_secret', () => {
     const env = { PATH: '/usr/bin', HOME: '/home/runner', ADMIN_TOKEN: 't', VAPID_PRIVATE_KEY: 'k', API_BASE: 'b', VAPID_SUBJECT: 's', VAPID_PUBLIC_KEY: 'p' };
     expect(browserEnv(env)).toStrictEqual({ PATH: '/usr/bin', HOME: '/home/runner' });
+  });
+});
+
+describe('runOnce: weeks further ahead', () => {
+  const FAR = ['2026-12-21', '2027-04-12'];
+  const april = (room = 'R1') => ['08', '09', '10', '11'].map((h) => c('2027-04-13', `${h}:00`, room));
+  // The near read and the far read answer apart, like the real scraper (closed weeks left out).
+  const both = (api: ApiClient, far: Read, now = IN) => {
+    const d = deps(api, { A: { courses: six(), weeks: W } }, now);
+    const near = d.scrape.getMockImplementation()!;
+    d.scrape.mockImplementation(async (promo, weeks) => {
+      if (weeks.includes(W[0])) return near(promo, weeks);
+      if (far instanceof Error) throw far;
+      return structuredClone(far);
+    });
+    return d;
+  };
+  const start = (far: Snapshot | null) => fakeApi({ promos: ['A'], subs: [sub('h1', 'A')], state: { A: { snapshot: snap('A', six()), pending: null, far } } });
+
+  it('read_when_missing_then_only_in_the_six_oclock_hour', async () => {
+    const f = start(null);
+    const d = both(f.api, { courses: april(), weeks: FAR });
+    await runOnce(d);
+    expect(d.scrape).toHaveBeenCalledTimes(2);
+    const asked = d.scrape.mock.calls[1][1];
+    expect(asked[0]).toBe('2026-12-14'); // the 4th near week too: still shown on Monday if the near read is held
+    expect(asked).toContain('2027-04-12');
+    expect(f.state.get('A')!.far).toMatchObject({ promo: 'A', weeks: FAR, courses: april() });
+    await runOnce(d);
+    expect(d.scrape).toHaveBeenCalledTimes(3); // near only
+    await runOnce({ ...d, now: MORNING });
+    expect(d.scrape).toHaveBeenCalledTimes(5);
+  });
+
+  it('a_far_change_updates_the_calendar_without_change_nor_push', async () => {
+    const f = start(snap('A', april(), undefined, FAR));
+    const d = both(f.api, { courses: april('R2'), weeks: FAR }, MORNING);
+    expect(await runOnce(d)).toMatchObject({ changes: 0, failed: [] });
+    expect(f.state.get('A')!.far!.courses[0].room).toBe('R2');
+    expect(f.named('putState').some((x) => 'newChanges' in (x[2] as object))).toBe(false);
+    expect(d.push).not.toHaveBeenCalled();
+  });
+
+  it('unchanged_far_weeks_write_nothing', async () => {
+    const f = start(snap('A', april(), undefined, FAR));
+    await runOnce(both(f.api, { courses: april(), weeks: FAR }, MORNING));
+    expect(f.named('putState')).toStrictEqual([]);
+  });
+
+  it('a_far_read_that_lost_every_course_keeps_the_previous_one', async () => {
+    const f = start(snap('A', april(), undefined, FAR));
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await runOnce(both(f.api, { courses: [], weeks: FAR }, MORNING))).failed).toStrictEqual(['A']);
+    expect(f.state.get('A')!.far!.courses).toHaveLength(4);
+    err.mockRestore();
+  });
+
+  it('every_far_week_read_as_closed_keeps_the_previous_ones', async () => {
+    const f = start(snap('A', april(), undefined, FAR));
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await runOnce(both(f.api, { courses: [], weeks: [] }, MORNING))).failed).toStrictEqual(['A']);
+    expect(f.state.get('A')!.far!.weeks).toStrictEqual(FAR);
+    err.mockRestore();
+  });
+
+  it('far_weeks_that_all_became_near_leave_an_empty_far_copy', async () => {
+    const f = start(snap('A', [c('2026-12-08', '08:00')], undefined, ['2026-12-07']));
+    expect((await runOnce(both(f.api, { courses: [], weeks: [] }, MORNING))).failed).toStrictEqual([]);
+    expect(f.state.get('A')!.far!.weeks).toStrictEqual([]); // end of the school year
+  });
+
+  it('near_reads_are_recorded_before_the_far_ones', async () => {
+    const f = start(null);
+    const d = both(f.api, { courses: april(), weeks: FAR });
+    const scrape = d.scrape.getMockImplementation()!;
+    d.scrape.mockImplementation((promo, weeks) => {
+      if (!weeks.includes(W[0])) expect(f.named('putReads')).toHaveLength(1); // a job killed during the far read loses nothing
+      return scrape(promo, weeks);
+    });
+    expect((await runOnce(d)).failed).toStrictEqual([]);
+    expect(f.state.get('A')!.far).not.toBeNull();
+  });
+
+  it('a_failed_far_read_alerts_only_in_the_six_oclock_hour', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await runOnce(both(start(null).api, new Error('broke')))).failed).toStrictEqual([]); // retried every run: one alert a day is enough
+    expect(err).toHaveBeenCalledTimes(1);
+    expect((await runOnce(both(start(null).api, new Error('broke'), MORNING))).failed).toStrictEqual(['A']);
+    err.mockRestore();
+  });
+
+  it('a_failed_far_read_leaves_the_near_weeks_fresh', async () => {
+    const f = start(null);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await runOnce(both(f.api, new Error('grid A broke')));
+    expect(err.mock.calls.join()).not.toContain('grid A'); // public logs: no promo name
+    expect(f.named('putReads')).toStrictEqual([['putReads', { A: IN.toISOString() }]]);
+    err.mockRestore();
   });
 });

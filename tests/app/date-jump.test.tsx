@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact';
 import type { Course, Snapshot } from '../../src/shared/types';
 import type { Schedule } from '../../src/app/data';
+import { longDate } from '../../src/app/model';
 import { Day } from '../../src/app/views/Day';
 import { Week } from '../../src/app/views/Week';
 
@@ -14,7 +15,23 @@ const snap: Snapshot = { promo: P, fetchedAt: '2026-11-23T08:30:00.000Z', weeks:
   courses: [c('2026-11-24', 'Maths'), c('2026-12-08', 'Histoire'), c('2026-12-10', 'Musique')] };
 const ready: Schedule = { state: 'ready', snapshot: snap, lastSuccess: '2026-11-23T08:30:00.000Z' };
 const props = { promo: P, schedule: ready, changes: [], now: NOW, retry: () => {} };
-const pick = (v: string) => fireEvent.input(screen.getByLabelText('Aller à une date'), { target: { value: v } });
+// jsdom has no modal dialogs.
+HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')); };
+const openCalendar = () => { fireEvent.click(screen.getByRole('button', { name: 'Aller à une date' })); return within(screen.getByRole('dialog')); };
+const day = (cal: ReturnType<typeof within>, date: string) => cal.queryByRole('button', { name: new RegExp(`^${longDate(date)}(,|$)`) }) as HTMLButtonElement | null;
+/** Opens the calendar, turns the pages forward up to the date's month, taps the day. */
+const pick = (date: string) => {
+  const cal = openCalendar();
+  while (!day(cal, date)) fireEvent.click(cal.getByRole('button', { name: 'Mois suivant' }));
+  fireEvent.click(day(cal, date)!);
+};
+const selected = () => {
+  const cal = openCalendar();
+  const label = cal.getByRole('button', { pressed: true }).getAttribute('aria-label');
+  fireEvent.click(cal.getByRole('button', { name: 'Fermer' }));
+  return label;
+};
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -22,26 +39,72 @@ describe('go to a date', () => {
   it('day_view_jumps_to_the_picked_day', () => {
     render(<Day {...props} />);
     pick('2026-12-08');
-    expect(screen.getByText('Mardi 8 décembre', { selector: 'p' })).toBeTruthy();
+    expect(screen.getByText('Mardi 8 décembre')).toBeTruthy();
     expect(screen.getByText('Histoire')).toBeTruthy();
   });
 
-  it('picker_offers_only_the_days_of_published_weeks', () => {
-    render(<Day {...props} schedule={{ ...ready, snapshot: { ...snap, weeks: ['2026-11-23', '2026-12-07'] } }} />);
-    const select = screen.getByLabelText('Aller à une date') as HTMLSelectElement;
-    expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['23 – 28 novembre', '7 – 12 décembre']);
-    expect([...select.options].map((o) => o.value)).toEqual([
-      '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28',
-      '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12']);
-    expect(select.selectedOptions[0].textContent).toBe('Lundi 23 novembre');
+  it('calendar_shows_course_days_and_blocks_unpublished_ones', () => {
+    const courses = [...snap.courses, { ...c('2026-12-11', 'Gym'), cancelled: true }];
+    render(<Day {...props} schedule={{ ...ready, snapshot: { ...snap, courses, weeks: ['2026-11-23', '2026-12-07'] } }} />);
+    const cal = openCalendar();
+    expect(cal.getByRole('heading').textContent).toBe('Novembre 2026');
+    expect(day(cal, '2026-11-24')!.getAttribute('aria-label')).toBe('Mardi 24 novembre, cours');
+    expect(day(cal, '2026-11-25')!.getAttribute('aria-label')).toBe('Mercredi 25 novembre');
+    expect(['2026-11-20', '2026-11-23', '2026-11-28', '2026-11-29', '2026-11-30'].filter((d) => !day(cal, d)!.disabled)).toEqual(['2026-11-23', '2026-11-28']);
+    fireEvent.click(cal.getByRole('button', { name: 'Mois suivant' }));
+    expect(cal.getByRole('heading').textContent).toBe('Décembre 2026');
+    expect(day(cal, '2026-12-11')!.getAttribute('aria-label')).toBe('Vendredi 11 décembre'); // only a cancelled course
   });
 
-  it('picker_offers_sunday_only_when_it_is_today', () => {
+  it('calendar_stops_at_the_first_and_last_published_months', () => {
+    render(<Day {...props} />);
+    const cal = openCalendar();
+    const arrow = (name: string) => cal.getByRole('button', { name });
+    const blocked = () => ['Mois précédent', 'Mois suivant'].map((n) => arrow(n).getAttribute('aria-disabled')); // not `disabled`: it would drop the focus
+    expect(blocked()).toEqual(['true', 'false']);
+    fireEvent.click(arrow('Mois suivant'));
+    expect(blocked()).toEqual(['false', 'true']);
+    fireEvent.click(arrow('Mois suivant'));
+    expect(cal.getByRole('heading').textContent).toBe('Décembre 2026');
+  });
+
+  it('calendar_goes_back_to_today_during_holidays', () => {
+    render(<Day {...props} now={new Date('2026-11-18T10:00:00Z')} schedule={{ ...ready, snapshot: { ...snap, weeks: ['2026-12-07'] } }} />);
+    pick('2026-12-08');
+    const cal = openCalendar();
+    const back = cal.getByRole('button', { name: 'Mois précédent' }) as HTMLButtonElement;
+    expect([back.disabled, back.getAttribute('aria-disabled')]).toEqual([false, 'false']); // jsdom fires clicks on disabled buttons
+    fireEvent.click(back);
+    expect(['2026-11-17', '2026-11-18'].map((d) => day(cal, d)!.disabled)).toEqual([true, false]);
+    fireEvent.click(day(cal, '2026-11-18')!);
+    expect(screen.getByText('Mercredi 18 novembre')).toBeTruthy();
+  });
+
+  it('calendar_reaches_a_month_far_ahead', () => {
+    const far = { ...snap, weeks: [...WEEKS, '2027-04-12'], courses: [...snap.courses, c('2027-04-13', 'Anatomie')] };
+    render(<Day {...props} schedule={{ ...ready, snapshot: far }} />);
+    pick('2027-04-13');
+    expect(screen.getByText('Anatomie')).toBeTruthy();
+  });
+
+  it('sunday_is_selectable_only_when_it_is_today', () => {
     render(<Day {...props} now={new Date('2026-11-29T10:00:00Z')} />);
-    const select = screen.getByLabelText('Aller à une date') as HTMLSelectElement;
-    expect(select.value).toBe('2026-11-29');
+    expect(selected()).toBe('Dimanche 29 novembre');
     pick('2026-11-30');
-    expect([...select.options].map((o) => o.value).filter((d) => new Date(d).getUTCDay() === 0)).toEqual(['2026-11-29']); // way back to today
+    const cal = openCalendar();
+    expect(day(cal, '2026-11-29')!.disabled).toBe(false); // way back to today
+    fireEvent.click(cal.getByRole('button', { name: 'Mois suivant' }));
+    expect(day(cal, '2026-12-06')!.disabled).toBe(true);
+  });
+
+  it('swiping_on_the_calendar_does_not_reach_the_page_below', () => {
+    const below = vi.fn();
+    render(<div onTouchStart={below} onTouchEnd={below}><Day {...props} /></div>);
+    openCalendar();
+    const el = screen.getByRole('dialog');
+    fireEvent.touchStart(el, { touches: [{ clientX: 200, clientY: 500 }] });
+    fireEvent.touchEnd(el, { changedTouches: [{ clientX: 50, clientY: 500 }] });
+    expect(below).not.toHaveBeenCalled(); // else it would change tab
   });
 
   it('week_view_arrival_scrolls_today_or_the_next_day_with_courses_to_top', () => {
@@ -68,7 +131,7 @@ describe('go to a date', () => {
     expect(screen.getByText('7 – 12 décembre')).toBeTruthy();
     expect(scroll).toHaveBeenCalledTimes(1);
     expect((scroll.mock.contexts[0] as HTMLElement).dataset.date).toBe('2026-12-08');
-    expect((screen.getByLabelText('Aller à une date') as HTMLSelectElement).value).toBe('2026-12-08'); // reopens on the picked day
+    expect(selected()).toBe('Mardi 8 décembre, cours'); // reopens on the picked day
   });
 
   it('week_view_no_later_day_with_courses_fills_the_page_with_the_last_day', () => {
@@ -87,27 +150,15 @@ describe('go to a date', () => {
     scroll.mockClear(); // drop the arrival scroll to today
     pick('2026-12-09');
     expect((scroll.mock.contexts[0] as HTMLElement).dataset.date).toBe('2026-12-10');
-    // Same date again still scrolls: the touch clears the selection, else the browser sends no event for an unchanged value.
-    const select = screen.getByLabelText('Aller à une date') as HTMLSelectElement;
-    fireEvent.pointerDown(select);
-    expect(select.selectedIndex).toBe(-1);
-    pick('2026-12-09');
+    pick('2026-12-09'); // same date again still scrolls
     expect(scroll).toHaveBeenCalledTimes(2);
-  });
-
-  it('closing_the_picker_without_a_choice_puts_the_shown_day_back', () => {
-    render(<Day {...props} />);
-    const select = screen.getByLabelText('Aller à une date') as HTMLSelectElement;
-    fireEvent.pointerDown(select);
-    fireEvent.blur(select);
-    expect(select.value).toBe('2026-11-23');
   });
 
   it('week_view_resumed_the_next_day_selects_today', () => {
     Element.prototype.scrollIntoView = vi.fn();
     const { rerender } = render(<Week {...props} />);
     rerender(<Week {...props} now={new Date('2026-11-24T08:40:00Z')} />);
-    expect((screen.getByLabelText('Aller à une date') as HTMLSelectElement).value).toBe('2026-11-24');
+    expect(selected()).toBe('Mardi 24 novembre, cours');
   });
 });
 
@@ -153,7 +204,7 @@ describe('week view: swipe up at the bottom shows the next week below', () => {
     pick('2026-12-08');
     expect(weeks()).toEqual(['Cette semaine', 'Semaine prochaine', 'Dans 2 semaines']);
     expect((vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1) as HTMLElement).dataset.date).toBe('2026-12-08');
-    expect((screen.getByLabelText('Aller à une date') as HTMLSelectElement).value).toBe('2026-12-08');
+    expect(selected()).toBe('Mardi 8 décembre, cours');
     pick('2026-12-14'); // not shown: starts again from that week
     expect(weeks()).toEqual(['Dans 3 semaines']);
   });
@@ -172,8 +223,7 @@ describe('week view: swipe up at the bottom shows the next week below', () => {
 
 describe('week view: why there is nothing further', () => {
   beforeEach(() => { Element.prototype.scrollIntoView = vi.fn(); }); // missing in jsdom
-  const UNPUBLISHED = "L'école n'a pas encore publié les semaines suivantes.";
-  const WINDOW = "L'horaire s'affiche jusqu'à 3 semaines à l'avance.";
+  const NO_MORE = "Pas d'autre semaine connue pour l'instant. L'app vérifie chaque matin."; // true too when the school has just published
   const PAST = "L'app n'affiche pas les semaines passées.";
   const withWeeks = (weeks: string[]): Schedule => ({ ...ready, snapshot: { ...snap, weeks } });
   const status = () => screen.getByRole('status').textContent;
@@ -183,7 +233,7 @@ describe('week view: why there is nothing further', () => {
     render(<Week {...props} schedule={withWeeks(['2026-11-23'])} />);
     expect(status()).toBe('');
     fireEvent.click(arrow('Semaine suivante'));
-    expect(status()).toBe(UNPUBLISHED);
+    expect(status()).toBe(NO_MORE);
     fireEvent.click(arrow('Semaine précédente'));
     expect(status()).toBe(PAST);
   });
@@ -204,25 +254,16 @@ describe('week view: why there is nothing further', () => {
   });
 
   it('the_page_ends_with_the_reason_only_after_the_last_week', () => {
-    const { rerender } = render(<Week {...props} />);
-    expect(screen.queryByText(WINDOW)).toBeNull();
+    render(<Week {...props} />);
+    expect(screen.queryByText(NO_MORE)).toBeNull();
     pick('2026-12-14');
-    expect(screen.getByText(WINDOW)).toBeTruthy(); // the app's own limit, not the school's
-    rerender(<Week {...props} schedule={withWeeks(['2026-11-23'])} />);
-    expect(screen.getByText(UNPUBLISHED)).toBeTruthy();
+    expect(screen.getByText(NO_MORE)).toBeTruthy();
   });
 
   it('before_a_first_week_still_to_come_nothing_is_published', () => {
     render(<Week {...props} schedule={withWeeks(['2026-12-07', '2026-12-14'])} />);
     fireEvent.click(arrow('Semaine précédente'));
     expect(status()).toBe("L'école n'a rien publié avant cette semaine.");
-  });
-
-  it('old_data_is_not_blamed_on_the_school', () => {
-    render(<Week {...props} now={new Date('2026-11-30T04:00:00Z')} />); // next Monday, before the first sync
-    pick('2026-12-14');
-    expect(screen.queryByText(UNPUBLISHED)).toBeNull();
-    expect(screen.getByText(WINDOW)).toBeTruthy();
   });
 
   it('the_reason_goes_away_the_next_day', () => {

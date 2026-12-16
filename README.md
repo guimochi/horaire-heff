@@ -55,7 +55,7 @@ flowchart LR
     KV -->|"API Pages Functions"| APP
 ```
 
-- **Lecture.** Une tâche GitHub Actions ouvre la page invité d'Hyperplanning avec un vrai navigateur, toutes les 30 minutes de 6 h à 22 h, du lundi au samedi. Elle lit les quatre prochaines semaines de chaque promotion suivie.
+- **Lecture.** Une tâche GitHub Actions ouvre la page invité d'Hyperplanning avec un vrai navigateur, toutes les 30 minutes de 6 h à 22 h, du lundi au samedi. Elle lit les quatre prochaines semaines de chaque promotion suivie. Chaque matin, elle lit aussi les semaines suivantes déjà publiées : elles servent au calendrier et ne déclenchent jamais de notification.
 - **Comparaison.** Elle compare avec la lecture précédente cours par cours, et en tire la liste des changements.
 - **Garde-fous.** Une lecture ratée ne se fait pas passer pour « tous les cours annulés ». Une semaine qui se vide d'un coup, ou une liste de promotions qui rétrécit, est mise en attente et vérifiée au passage suivant.
 - **Envoi.** Les changements sont enregistrés dans Cloudflare KV et envoyés en Web Push aux iPhone abonnés à cette promotion.

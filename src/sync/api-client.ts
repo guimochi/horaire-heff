@@ -3,8 +3,8 @@ import type { Change, PushSub, Snapshot } from '../shared/types';
 export type ApiClient = {
   getPromos(): Promise<string[]>; putPromos(p: string[]): Promise<void>;
   getPromosPending(): Promise<string[] | null>; putPromosPending(p: string[] | null): Promise<void>;
-  getState(promo: string): Promise<{ snapshot: Snapshot | null; pending: Snapshot | null }>;
-  putState(promo: string, body: { snapshot?: Snapshot; pending?: Snapshot | null; newChanges?: Change[] }): Promise<void>;
+  getState(promo: string): Promise<{ snapshot: Snapshot | null; pending: Snapshot | null; far?: Snapshot | null }>;
+  putState(promo: string, body: { snapshot?: Snapshot; pending?: Snapshot | null; far?: Snapshot; newChanges?: Change[] }): Promise<void>;
   getSubs(): Promise<{ hash: string; promo: string; subscription: PushSub; at: string /*first subscribe*/ }[]>; deleteSub(hash: string): Promise<void>;
   getWatched(): Promise<{ promo: string; first: string; last: string }[]>; putReads(reads: Record<string, string>): Promise<void>;
 };

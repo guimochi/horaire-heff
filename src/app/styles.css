@@ -26,7 +26,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-text); -webkit-text-size-adjust: 100%; }
 body { -webkit-tap-highlight-color: transparent; }
-button { font: inherit; color: inherit; }
+button { font: inherit; color: inherit; touch-action: manipulation; } /* quick taps on an arrow must not zoom */
 a { color: var(--accent); text-decoration: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -158,11 +158,22 @@ a { color: var(--accent); text-decoration: none; }
 .icon-btn[aria-disabled="true"] { cursor: default; }
 .icon-btn[aria-disabled="true"] svg { opacity: 0.35; } /* not the button: its focus ring must stay visible */
 .head-actions { display: flex; gap: 8px; }
-/* Invisible native select over the button: a tap opens the system list. 16px avoids iOS zoom on focus.
-   overflow: Safari lets the selected text stick out of the button, and the page would scroll sideways. */
-.date-pick { position: relative; }
-.date-pick select { position: absolute; inset: 0; overflow: hidden; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
-.date-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Month calendar (DatePick) */
+.cal { width: min(360px, calc(100vw - 32px)); padding: 0; border: none; border-radius: 22px; background: var(--surface); color: var(--ink); outline: none; }
+.cal::backdrop { background: rgba(0, 0, 0, 0.45); }
+.cal-card { padding: 14px 14px 6px 14px; display: flex; flex-direction: column; gap: 10px; }
+.cal h2 { margin: 0; font-family: var(--font-title); font-size: 20px; font-weight: 700; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center;
+  min-height: 300px; align-content: start; /* room for 6 rows: the arrows stay put from month to month */ }
+.cal-wd { font-size: 12px; font-weight: 500; color: var(--muted); padding: 4px 0; }
+.cal-grid button { height: 44px; padding: 0; border: none; border-radius: 12px; background: transparent; font-size: 16px; font-weight: 600; position: relative; cursor: pointer; }
+.cal-grid button:disabled { color: var(--placeholder); font-weight: 400; opacity: 0.55; cursor: default; }
+.cal-grid button[aria-current] { color: var(--accent); }
+.cal-grid button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.cal-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.cal-grid .cal-dot { position: absolute; bottom: 5px; left: calc(50% - 3px); }
+.cal-grid button[aria-pressed="true"] .cal-dot { background: currentColor; }
+.cal-legend { margin: 0; font-size: 13px; color: var(--muted); text-align: center; }
 .head-title { display: flex; flex-direction: column; gap: 2px; }
 .h-big { margin: 0; font-family: var(--font-title); font-size: 34px; line-height: 1.05; font-weight: 700; letter-spacing: -0.01em; }
 .sub { margin: 0; font-size: 16px; color: var(--muted); }

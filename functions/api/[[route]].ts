@@ -1,4 +1,5 @@
 import { isAllowedPushEndpoint } from '../../src/shared/push-hosts';
+import { mondayOf } from '../../src/shared/time';
 import type { Change, PushSub, Snapshot } from '../../src/shared/types';
 
 export interface KV {
@@ -184,6 +185,7 @@ async function route(req: Request, env: Env, cache?: CounterCache): Promise<Resp
         return json({
           snapshot: await getJson<Snapshot>(kv, `snapshot:${promo}`),
           pending: await getJson<Snapshot>(kv, `pending:${promo}`),
+          far: await getJson<Snapshot>(kv, `far:${promo}`),
         });
       }
       case 'PUT state': {
@@ -205,6 +207,7 @@ async function route(req: Request, env: Env, cache?: CounterCache): Promise<Resp
           if (body.pending === null) await kv.delete(`pending:${promo}`);
           else await kv.put(`pending:${promo}`, JSON.stringify(body.pending));
         }
+        if (body.far) await kv.put(`far:${promo}`, JSON.stringify(body.far));
         if ('snapshot' in body && body.snapshot !== null) await kv.put(`snapshot:${promo}`, JSON.stringify(body.snapshot));
         return empty(204);
       }
@@ -273,6 +276,13 @@ async function route(req: Request, env: Env, cache?: CounterCache): Promise<Resp
         await recordWatch(kv, promo); // even on 404, so the sync job reads it
         const snapshot = await getJson<Snapshot>(kv, `snapshot:${promo}`);
         if (!snapshot) throw new HttpError(404);
+        // Weeks beyond the ones read every 30 min: only to look at. A week held by both comes from the snapshot.
+        const far = await getJson<Snapshot>(kv, `far:${promo}`);
+        const extra = far?.weeks.filter((w) => !snapshot.weeks.includes(w)) ?? [];
+        if (extra.length) {
+          snapshot.weeks = [...snapshot.weeks, ...extra].sort();
+          snapshot.courses.push(...far!.courses.filter((c) => extra.includes(mondayOf(c.date))));
+        }
         return json({ snapshot, lastSuccess: ((await getJson<Record<string, string>>(kv, 'meta:reads')) ?? {})[promo] ?? null });
       }, () => recordWatch(kv, decode(parts[2])));
     case 'GET changes':

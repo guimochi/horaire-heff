@@ -147,6 +147,22 @@ describe('api', () => {
     expect((await (await call(env, 'GET', '/api/schedule/P%201')).json() as any).lastSuccess).toBe('R');
   });
 
+  it('schedule_adds_the_far_weeks_the_snapshot_does_not_hold', async () => {
+    const { m, env } = fakeKV();
+    m.set('promos', JSON.stringify(['P 1']));
+    const c = (date: string, subject: string) => ({ date, subject });
+    m.set('snapshot:P 1', JSON.stringify({ promo: 'P 1', fetchedAt: 'near', weeks: ['2026-12-14', '2027-01-04'], courses: [c('2026-12-15', 'A'), c('2027-01-05', 'New')] }));
+    const far = { promo: 'P 1', fetchedAt: 'far', weeks: ['2026-12-21', '2027-01-04', '2027-04-12'], courses: [c('2026-12-22', 'B'), c('2027-01-05', 'Old'), c('2027-04-18', 'C')] };
+    expect((await call(env, 'PUT', '/api/admin/state/P%201', { far }, 'tok')).status).toBe(204);
+    const { snapshot } = await (await call(env, 'GET', '/api/schedule/P%201')).json() as any;
+    expect(snapshot).toEqual({ promo: 'P 1', fetchedAt: 'near', weeks: ['2026-12-14', '2026-12-21', '2027-01-04', '2027-04-12'],
+      courses: [c('2026-12-15', 'A'), c('2027-01-05', 'New'), c('2026-12-22', 'B'), c('2027-04-18', 'C')] }); // a week read by both: the 30-min read wins
+    // The sync job gets them apart: what it compares (and notifies) never holds a far week.
+    const state = await (await call(env, 'GET', '/api/admin/state/P%201', undefined, 'tok')).json() as any;
+    expect(state.snapshot.weeks).toEqual(['2026-12-14', '2027-01-04']);
+    expect(state.far).toEqual(far);
+  });
+
   it('admin_watched_lists_recent_only', async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-23T09:00:00Z'));
     const { m, env } = fakeKV(1); // page size 1 exercises the cursor
@@ -271,7 +287,7 @@ describe('api', () => {
     expect(list[0].id).toBe('b0');
     expect(new Set(list.map((c: any) => c.id)).size).toBe(50);
     const g = await (await call(env, 'GET', '/api/admin/state/P%201', undefined, 'tok')).json();
-    expect(g).toEqual({ snapshot: { s: 1 }, pending: null });
+    expect(g).toEqual({ snapshot: { s: 1 }, pending: null, far: null });
     expect((await call(env, 'GET', '/api/changes/P%201')).status).toBe(200);
     expect((await call(env, 'PUT', '/api/admin/state/Nope', {}, 'tok')).status).toBe(404);
   });

@@ -3,11 +3,14 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { mondayOf } from '../../shared/time';
 import type { Change } from '../../shared/types';
 import type { Schedule } from '../data';
-import { defaultWeek, emptyDaysText, endReason, hasWeekAhead, keepPick, tags, today, weekModel, weekRange, weekTitle } from '../model';
+import { defaultWeek, emptyDaysText, hasWeekAhead, keepPick, tags, today, weekModel, weekRange, weekTitle } from '../model';
 import { promoLabel } from '../store';
 import { DatePick } from '../components/DatePick';
 import { Icon } from '../components/Icon';
 import { Calm, StaleBanner, Updated } from '../components/Status';
+
+// Not "not published": the school may have opened more weeks since the last morning read.
+const END = "Pas d'autre semaine connue pour l'instant. L'app vérifie chaque matin.";
 
 export function Week({ promo, schedule, changes, now, retry }: {
   promo: string; schedule: Schedule; changes: Change[] | null; now: Date; retry: () => void;
@@ -21,14 +24,13 @@ export function Week({ promo, schedule, changes, now, retry }: {
   const blocked = keepPick(tapped, now);
   const show = (monday: string, more = 0) => { setTapped(null); setPicked({ value: { monday, more }, on: today(now) }); };
   const s = schedule.state === 'ready' && hasWeekAhead(schedule.snapshot, now) ? schedule.snapshot : null;
-  // Arrows stay inside the snapshot window (current week + 3).
+  // Arrows stay inside the published weeks.
   const monday = s ? (kept && s.weeks.includes(kept.monday) ? kept.monday : defaultWeek(s, now)) : null;
   const i = s && monday ? s.weeks.indexOf(monday) : -1;
   const prev = s && i > 0 ? s.weeks[i - 1] : null;
   const next = s && i >= 0 && i < s.weeks.length - 1 ? s.weeks[i + 1] : null;
   const shown = s && monday ? s.weeks.slice(i, i + 1 + (kept?.monday === monday ? kept.more : 0)) : [];
   const addWeek = s && monday && i + shown.length < s.weeks.length ? () => show(monday, shown.length) : null;
-  const end = schedule.state === 'ready' && s ? endReason(s, schedule.lastSuccess) : '';
   // Start of a one-finger touch made with the page already at the bottom: only a second swipe adds a week, not the one that got there.
   const pull = useRef<{ x: number; y: number } | null>(null);
   // A picked date scrolls its day (or the next day with courses) to the top, again when the same date is picked twice.
@@ -72,7 +74,7 @@ export function Week({ promo, schedule, changes, now, retry }: {
       <header class="view-head week-head">
         <div class="head-row">
           <span class="promo-pill">{promoLabel(promo)}</span>
-          {s && monday && <DatePick weeks={s.weeks} today={t} value={jumped && shown.includes(mondayOf(jumped)) ? jumped : mondayOf(t) === monday ? t : monday}
+          {s && monday && <DatePick s={s} today={t} value={jumped && shown.includes(mondayOf(jumped)) ? jumped : mondayOf(t) === monday ? t : monday}
             onPick={(d) => { if (!shown.includes(mondayOf(d))) show(mondayOf(d)); else show(monday, shown.length - 1); setJump({ value: d, on: t }); }} />}
         </div>
         {monday && (
@@ -84,7 +86,7 @@ export function Week({ promo, schedule, changes, now, retry }: {
               <h1>{weekTitle(monday, now)}</h1>
               <p>{weekRange(monday)}</p>
               <p role="status">{blocked === 'prev' && !prev ? (monday > mondayOf(t) ? "L'école n'a rien publié avant cette semaine." : "L'app n'affiche pas les semaines passées.")
-                : blocked === 'next' && !next ? end : ''}</p>
+                : blocked === 'next' && !next ? END : ''}</p>
             </div>
             <button type="button" class="icon-btn" aria-label="Semaine suivante" aria-disabled={!next} onClick={() => (next ? show(next) : setTapped({ value: 'next', on: t }))}>
               <Icon name="next" size={20} width={2} />
@@ -141,7 +143,7 @@ export function Week({ promo, schedule, changes, now, retry }: {
               );
             })}
             {addWeek && <button type="button" class="btn-link" onClick={() => { byButton.current = true; addWeek(); }}>Afficher la semaine suivante</button>}
-            {!addWeek && <p class="empty-days">{end}</p>}
+            {!addWeek && <p class="empty-days">{END}</p>}
             <Updated s={schedule.snapshot} lastSuccess={schedule.lastSuccess} now={now} />
           </>
         )}
