@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { checkGridCounts, dayLabels, readWeeks, settle, weekIndexes, type RawWeek } from '../../src/sync/scrape';
+import type { Page } from 'playwright';
+import { checkGridCounts, dayLabels, readWeeks, scrapePromo, settle, weekIndexes, type RawWeek, type WeekOption } from '../../src/sync/scrape';
 
 const fx = (f: string): RawWeek => ({ ...JSON.parse(readFileSync(new URL(`../fixtures/${f}`, import.meta.url), 'utf8')), disabled: false });
 
@@ -75,5 +76,27 @@ describe('settle', () => {
 describe('dayLabels', () => {
   it('matches the list view\'s day headers across a month change', () => {
     expect(dayLabels('2026-11-30')).toEqual(['30 novembre 2026', '1 décembre 2026', '2 décembre 2026', '3 décembre 2026', '4 décembre 2026', '5 décembre 2026', '6 décembre 2026']);
+  });
+});
+
+describe('scrapePromo', () => {
+  // Every locator resolves, except the cancelled-courses toggle: Hyperplanning hides it while no week is selected.
+  const closedPage = (options: WeekOption[]) => {
+    const actions: Record<string, unknown> = {
+      then: undefined, click: async () => {}, fill: async () => {}, press: async () => {},
+      count: async () => 1, allTextContents: async () => ['PROMO'], evaluateAll: async () => options,
+    };
+    const node = (path: string): unknown => new Proxy({}, { get: (_, k: string) => {
+      if (k === 'waitFor') return async () => { if (path.includes('cours annulés')) throw new Error('toggle absent'); };
+      return k in actions ? actions[k] : (...args: unknown[]) => node(path + JSON.stringify(args));
+    } });
+    return Object.assign(Object.create(null), {
+      setDefaultTimeout: () => {}, addLocatorHandler: async () => {}, goto: async () => {}, waitForTimeout: async () => {},
+      getByRole: (...args: unknown[]) => node(JSON.stringify(args)),
+    }) as Page;
+  };
+  it('reads_holidays_as_closed_weeks_without_waiting_for_the_toggle', async () => {
+    const page = closedPage([{ label: 'Semaine fériée, du 21/12/2026 au 26/12/2026', disabled: true }]);
+    expect(await scrapePromo(page, 'PROMO', ['2026-12-21', '2026-12-28'])).toEqual({ courses: [], weeks: [] });
   });
 });
