@@ -97,9 +97,6 @@ export async function scrapePromoRaw(page: Page, promo: string, weeks: string[])
   // The toggle label is the action: "Masquer…" means cancelled courses are shown.
   const show = page.getByRole('button', { name: 'Afficher les cours annulés' });
   const hide = page.getByRole('button', { name: 'Masquer les cours annulés' });
-  await show.or(hide).first().waitFor();
-  if (await show.isVisible()) await show.click();
-  await hide.waitFor();
 
   const main = page.getByRole('main');
   const weekList = main.getByRole('listbox', { name: /^Multi-s/ });
@@ -124,6 +121,10 @@ export async function scrapePromoRaw(page: Page, promo: string, weeks: string[])
     const monday = new RegExp(`^lun\\. 0?${+d}(?:er)? ${MONTHS[+m - 1]}$`);
     await main.locator('[id$="_titreTranche0"]').filter({ hasText: monday }).waitFor();
     await main.locator('.ObjetGrilleCours').first().waitFor({ state: 'attached' });
+    // Only once a week is open: Hyperplanning hides the toggle while none is selected (current week closed, e.g. holidays).
+    await show.or(hide).first().waitFor();
+    if (await show.isVisible()) await show.click();
+    await hide.waitFor();
 
     const grid = main.locator('.ObjetGrilleCours').first();
     const read = () => grid.evaluate((grid) => {
